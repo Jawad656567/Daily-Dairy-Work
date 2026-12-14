@@ -235,6 +235,7 @@ summary,
   align-items: stretch;
 }
 .field > span,
+.field > label,
 .check {
   font-weight: 600;
   font-size: 0.91rem;
@@ -316,6 +317,59 @@ legend {
 .details-button svg,
 .modalHead h2 svg {
   color: var(--action);
+}
+.account-actions {
+  margin-left: auto;
+}
+.account-name,
+.school-name {
+  font-size: 0.92rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-name {
+  color: var(--dim);
+  max-width: 17ch;
+}
+.school-name {
+  max-width: 38ch;
+}
+.profile-info {
+  padding: 12px 15px;
+  background: var(--soft);
+  border-radius: 11px;
+}
+.profile-info strong {
+  color: var(--action);
+}
+.profile-info p {
+  margin-top: 3px;
+}
+dialog.account-dialog {
+  width: min(425px, 94vw);
+}
+.account-dialog small {
+  display: block;
+  font-weight: 400;
+}
+.account-dialog .actions:last-child {
+  justify-content: center;
+}
+.password-input {
+  position: relative;
+}
+.password-input input {
+  padding-right: 45px;
+}
+.password-input .icon {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+footer .error {
+  width: 100%;
 }
 .stack {
   display: flex;
@@ -552,6 +606,19 @@ footer {
   }
 }
 @media (max-width: 600px) {
+  .account-actions {
+    gap: 2px;
+  }
+  .account-actions .quiet {
+    gap: 5px;
+    padding-inline: 5px;
+  }
+  .account-name {
+    max-width: 13ch;
+  }
+  .school-name {
+    white-space: normal;
+  }
   :root {
     --radius: 14px;
   }

@@ -2,7 +2,7 @@ import campus from '../campus.svg'
 import crest from '../crest.svg'
 import { classLabel, dateInfo, themes } from './diary.js'
 import { hasWork } from './parseHomework.js'
-import { LAYOUT, cleanBody } from './orbit.js'
+import { LAYOUT, cleanTemplate, fillOrbitGrid, minOrbitRow, orbitBodyHeight, orbitColumns } from './orbit.js'
 
 const sans = '"DM Sans Variable", sans-serif'
 const serif = 'Georgia, "Times New Roman", serif'
@@ -97,10 +97,13 @@ function headerText(ctx, value, x, y, font, color, width, align = 'left') {
   ctx.fillText(value, x, y, width)
 }
 
-function orbitHeader(ctx, img, doc, height) {
-  const { body, lineColor } = cleanBody(img)
-  ctx.drawImage(img, 20, 0, 825, 213, 20, 0, 825, 213)
-  ctx.drawImage(body, 0, 213, 865, 391, 0, 213, 865, height - 213)
+function orbitHeader(ctx, img, doc, cols) {
+  const { template, lineColor } = cleanTemplate(img)
+  const header = doc.style.showClasswork ? img : template
+  const top = LAYOUT.rows[0] + 1
+  ctx.drawImage(header, 20, 0, 825, top, 20, 0, 825, top)
+  const bodyHeight = img.height - top
+  ctx.drawImage(template, 0, top, img.width, bodyHeight, 0, top, img.width, bodyHeight)
   const { dateStr, dayName } = dateInfo(doc.date)
   const labels = ['Diary ' + classLabel(doc.cls, doc.section), 'Day: ' + dayName, 'Date: ' + dateStr]
   ;[LAYOUT.classBox, LAYOUT.dayBox, LAYOUT.dateBox].forEach(([x, y, r, b], i) => {
@@ -118,7 +121,7 @@ function orbitHeader(ctx, img, doc, height) {
     )
   })
   ctx.fillStyle = lineColor
-  for (const x of LAYOUT.cols) ctx.fillRect(x, 212, 1, height - 224)
+  for (const x of cols) ctx.fillRect(x, top, 1, LAYOUT.rows.at(-1) - top + 1)
 }
 
 // Subject pictograms are drawn as vectors at export resolution.
@@ -245,13 +248,16 @@ export async function prepareDiary(doc) {
     document.fonts.load('700 16px ' + sans),
   ])
   const rows = doc.rows.filter((row) => row.name.trim() || hasWork(row))
-  const withCW = original || style.showClasswork
+  const withCW = style.showClasswork
   const [, color] = themes[theme]
-  const cols = original ? LAYOUT.cols : withCW ? [40, 247, 536, 860] : [40, 253, 860]
-  const width = original ? 865 : 900
+  const cols = original ? orbitColumns(withCW) : withCW ? [40, 247, 536, 860] : [40, 253, 860]
+  const width = original ? art.width : 900
   const ctx = document.createElement('canvas').getContext('2d')
   const layout = original ? null : schoolLayout(ctx, style, badge)
-  const top = original ? 212 : layout.top
+  const top = original ? LAYOUT.rows[0] : layout.top
+  const pageRoom = original ? orbitBodyHeight : 690
+  const rowPadding = original ? 8 : 14
+  const maxTextHeight = original ? pageRoom - rowPadding : 435
   const chunks = [[]]
   let used = 0
   for (const row of rows) {
@@ -264,14 +270,22 @@ export async function prepareDiary(doc) {
       const size = original && !i ? 13 : fontSize + (original ? 0 : 3)
       return { ...cell(ctx, v, right - left, size, style, !i), left, right }
     })
+    // Keep the subject on each Orbit page when one assignment spans multiple downloads.
+    const subjectLines = original ? cells[0].lines.slice() : []
     // Split extremely long cells before laying out pages. No truncation or fixed row limit.
     do {
-      const part = cells.map((c) => ({ ...c, lines: c.lines.splice(0, Math.floor(435 / c.lineHeight)) }))
+      const part = cells.map((c) => ({
+        ...c,
+        lines: c.lines.splice(0, Math.floor(maxTextHeight / c.lineHeight)),
+      }))
+      if (original && !part[0].lines.length && subjectLines.length * part[0].lineHeight <= maxTextHeight) {
+        part[0].lines = subjectLines
+      }
       const height = Math.max(
-        original ? 34 : 57,
-        ...part.map((c) => c.lines.length * c.lineHeight + (original ? 8 : 14)),
+        original ? minOrbitRow : 57,
+        ...part.map((c) => c.lines.length * c.lineHeight + rowPadding),
       )
-      if (used && (used + height > (original ? 575 : 690) || chunks.at(-1).length === 11)) {
+      if (used && (used + height > pageRoom || chunks.at(-1).length === 11)) {
         chunks.push([])
         used = 0
       }
@@ -280,11 +294,13 @@ export async function prepareDiary(doc) {
     } while (cells.some((c) => c.lines.length))
   }
   return chunks.map((items, page) => {
-    while (items.length < (original ? 11 : 6)) items.push({ height: original ? 34 : 57 })
+    if (original) fillOrbitGrid(items)
+    else while (items.length < 6) items.push({ height: 57 })
     const bottom = top + items.reduce((n, item) => n + item.height, 0)
     const pageNumberSpace = chunks.length > 1 ? 22 : 0
-    const height =
-      bottom + (original ? 13 : (style.signatures ? 95 : 42) + layout.footerHeight + pageNumberSpace)
+    const height = original
+      ? art.height
+      : bottom + (style.signatures ? 95 : 42) + layout.footerHeight + pageNumberSpace
     return (canvas) => {
       canvas.width = width * 2
       canvas.height = height * 2
@@ -292,7 +308,7 @@ export async function prepareDiary(doc) {
       g.scale(2, 2)
       g.fillStyle = 'white'
       g.fillRect(0, 0, width, height)
-      if (original) orbitHeader(g, art, doc, height)
+      if (original) orbitHeader(g, art, doc, cols)
       else schoolHeader(g, doc, art, badge, cols, layout)
       let y = top
       items.forEach(({ cells, height: h, name }, i) => {

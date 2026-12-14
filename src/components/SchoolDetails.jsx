@@ -1,24 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, RotateCcw, School, Upload, X } from 'lucide-react'
-import { demoSchool, themes } from '../lib/diary'
+import { demoSchool, schoolFields, themes } from '../lib/diary'
 import crest from '../crest.svg'
-
-const details = [
-  { key: 'school', label: 'School or college name', required: true, maxLength: 80 },
-  { key: 'campus', label: 'Campus or branch', placeholder: 'Main Campus', maxLength: 100 },
-  { key: 'motto', label: 'School motto', placeholder: 'Learning for life', maxLength: 120 },
-  { key: 'session', label: 'Academic session', placeholder: '2026–27', maxLength: 32 },
-  {
-    key: 'address',
-    label: 'Full address',
-    placeholder: 'Street, city and postal code',
-    maxLength: 180,
-    full: true,
-  },
-  { key: 'phone', label: 'Phone number', type: 'tel', placeholder: '+92 300 1234567', maxLength: 45 },
-  { key: 'email', label: 'Email', type: 'email', placeholder: 'office@example.edu', maxLength: 100 },
-  { key: 'website', label: 'Website', placeholder: 'www.example.edu', maxLength: 100 },
-]
 
 async function readLogo(file) {
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
@@ -42,12 +25,13 @@ async function readLogo(file) {
   }
 }
 
-export default function SchoolDetails({ profile, save, close }) {
+export default function SchoolDetails({ profile, username, save, applyOnce, close }) {
   const dialog = useRef(null)
   const upload = useRef(null)
   const [draft, setDraft] = useState(profile)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
   const update = (change) => setDraft((current) => ({ ...current, ...change }))
   useEffect(() => {
     const element = dialog.current
@@ -68,29 +52,47 @@ export default function SchoolDetails({ profile, save, close }) {
       setLoading(false)
     }
   }
-  function submit(event) {
+  async function submit(event, temporary = false) {
     event.preventDefault()
-    if (!draft.school.trim() || loading) return
+    if (!draft.school.trim() || loading || saving) return
     const value = { ...draft }
-    for (const { key } of details) value[key] = value[key].trim()
-    save(value)
+    for (const { key } of schoolFields) value[key] = value[key].trim()
+    if (temporary) return applyOnce(value)
+    setSaving(true)
+    setError('')
+    try {
+      await save(value)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSaving(false)
+    }
   }
   return (
-    <dialog ref={dialog} onCancel={close} aria-labelledby="school-title">
-      <form onSubmit={submit}>
+    <dialog
+      ref={dialog}
+      onCancel={(e) => (saving ? e.preventDefault() : close())}
+      aria-labelledby="school-title"
+    >
+      <form onSubmit={submit} autoComplete="off">
         <div className="modalHead">
           <h2 id="school-title" className="actions">
             <School /> School details
           </h2>
-          <button type="button" className="icon" aria-label="Close" onClick={close}>
+          <button type="button" className="icon" aria-label="Close" onClick={close} disabled={saving}>
             <X />
           </button>
         </div>
         <div className="modalBody stack">
-          <p>
-            Campus and Classic use this school’s details. Leave optional fields blank to hide them on the
-            diary. Original Orbit keeps its own design.
-          </p>
+          <div className="profile-info">
+            <strong>{username ? 'My school · ' + username : 'Save your school'}</strong>
+            <p>
+              {username
+                ? 'Save changes here to use these details on any device.'
+                : 'Choose Save details to create an account, or Use once for this visit.'}
+            </p>
+          </div>
+          <p>Campus and Classic use these details. Original Orbit keeps its own design.</p>
           <div className="logo-field">
             <div className="logo-preview">
               {draft.logo === 'none' ? <School /> : <img src={draft.logo || crest} alt="School logo" />}
@@ -128,14 +130,8 @@ export default function SchoolDetails({ profile, save, close }) {
               <small>PNG, JPG or WebP up to 5 MB</small>
             </div>
           </div>
-          {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
-          )}
-
           <div className="fields">
-            {details.map(({ key, label, full, ...input }) => (
+            {schoolFields.map(({ key, label, full, ...input }) => (
               <label key={key} className={full ? 'field full' : 'field'}>
                 <span>
                   {label}
@@ -181,10 +177,15 @@ export default function SchoolDetails({ profile, save, close }) {
           </label>
         </div>
         <footer className="between">
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
           <button
             type="button"
             className="link muted"
-            disabled={loading}
+            disabled={loading || saving}
             onClick={() => {
               setDraft(demoSchool)
               setError('')
@@ -194,11 +195,23 @@ export default function SchoolDetails({ profile, save, close }) {
             Restore demo
           </button>
           <div className="actions">
-            <button type="button" className="button" onClick={close}>
-              Cancel
-            </button>
-            <button className="button primary" disabled={loading || !draft.school.trim()}>
-              Save details
+            {username ? (
+              <button type="button" className="button" onClick={close} disabled={saving}>
+                Cancel
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={(event) => {
+                  if (event.currentTarget.form.reportValidity()) submit(event, true)
+                }}
+                disabled={loading || saving || !draft.school.trim()}
+              >
+                Use once
+              </button>
+            )}
+            <button className="button primary" disabled={loading || saving || !draft.school.trim()}>
+              {saving ? 'Saving…' : 'Save details'}
             </button>
           </div>
         </footer>

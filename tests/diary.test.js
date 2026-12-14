@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, rmdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createDiaryServer } from '../server/http.js'
 import { arrangeRows, classRows, dateInfo, demoSchool, sample } from '../src/lib/diary.js'
 import { parseHomework, formatRows } from '../src/lib/parseHomework.js'
@@ -41,6 +44,70 @@ test('switching classes preserves manually edited assignments verbatim', () => {
   const next = arrangeRows('11th', rows)
   assert.deepEqual(next[0], rows[0])
   assert.deepEqual(next.at(-1), rows[1])
+})
+
+test('school accounts isolate users and survive new devices and server restarts', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'diary-account-test-'))
+  const env = { SCHOOL_DATABASE: join(folder, 'test.sqlite') }
+  let server, origin
+  async function start() {
+    server = createDiaryServer(env)
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    origin = 'http://127.0.0.1:' + server.address().port
+  }
+  const stop = () => new Promise((resolve) => server.close(resolve))
+  t.after(async () => {
+    if (server?.listening) await stop()
+    await rm(env.SCHOOL_DATABASE, { force: true })
+    await rmdir(folder)
+  })
+  await start()
+  function request(path = '', cookie = '', body, from = origin) {
+    return fetch(origin + '/api/account' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { origin: from, cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  }
+  const cookie = (response) => response.headers.get('set-cookie').split(';')[0]
+  const current = async (key) => (await (await request('', key)).json()).account
+  const first = { username: 'teacher1', password: 'first test password', remember: true }
+  const second = { username: 'teacher2', password: 'second test password' }
+  const profile = { ...demoSchool, school: 'First School', phone: '12345', signatures: false }
+  const updates = { username: first.username, profile }
+  assert.equal((await request('/school', '', updates)).status, 401)
+  assert.equal((await request('/register', '', first, 'https://unrelated.example')).status, 403)
+  const created = await request('/register', '', first)
+  assert.equal(created.status, 200)
+  assert.match(created.headers.get('set-cookie'), /HttpOnly; SameSite=Strict; Max-Age=/)
+  const a = cookie(created)
+  assert.equal((await request('/register', '', first)).status, 409)
+  assert.equal((await request('/school', a, updates)).status, 200)
+  const other = await request('/register', '', { ...second, profile: demoSchool })
+  const b = cookie(other)
+  assert.doesNotMatch(other.headers.get('set-cookie'), /Max-Age=/)
+  assert.deepEqual((await current(b)).profile, demoSchool)
+  assert.equal((await request('/school', b, updates)).status, 401)
+  assert.equal(
+    (await request('/school', a, { ...updates, profile: { ...profile, logo: 'https://bad.example' } }))
+      .status,
+    400,
+  )
+  assert.deepEqual((await current(a)).profile, profile)
+  assert.equal(await current(''), null)
+  assert.equal((await request('/login', '', { ...first, password: second.password })).status, 401)
+  await stop()
+  await start()
+  assert.deepEqual((await current(a)).profile, profile)
+  const login = await request('/login', '', first)
+  assert.equal(login.status, 200)
+  const anotherDevice = cookie(login)
+  assert.notEqual(anotherDevice, a)
+  assert.deepEqual((await current(anotherDevice)).profile, profile)
+  assert.equal((await request('/logout', a, {})).status, 200)
+  assert.equal(await current(a), null)
+  assert.deepEqual((await current(anotherDevice)).profile, profile)
+  assert.deepEqual((await current(b)).profile, demoSchool)
 })
 
 async function apiFixture(t, env, request) {

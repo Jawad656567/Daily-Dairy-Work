@@ -4,7 +4,7 @@ import { createDiaryServer } from '../server/http.js'
 
 let server
 test.beforeAll(async () => {
-  server = createDiaryServer({})
+  server = createDiaryServer({ SCHOOL_DATABASE: ':memory:' })
   await new Promise((resolve, reject) => server.once('error', reject).listen(42639, '127.0.0.1', resolve))
 })
 test.afterAll(async () => {
@@ -14,6 +14,15 @@ test.afterAll(async () => {
 const button = (page, name) => page.getByRole('button', { name, exact: true }).first()
 const canvas = (page) => page.locator('canvas')
 const signature = (page) => canvas(page).evaluate((el) => el.toDataURL())
+
+async function authenticate(page, username, create = false, remember = false) {
+  const dialog = page.locator('.account-dialog')
+  await dialog.getByLabel('Username', { exact: true }).fill(username)
+  await dialog.getByLabel('Password', { exact: true }).fill('test-only ' + username + ' password')
+  if (remember) await dialog.getByRole('checkbox').check()
+  await dialog.getByRole('button', { name: create ? 'Create account' : 'Sign in', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+}
 
 test('long Urdu profile renders on both templates and matches the downloaded PNG', async ({ page }) => {
   await page.goto('/')
@@ -29,7 +38,7 @@ test('long Urdu profile renders on both templates and matches the downloaded PNG
   await page.getByLabel('Phone number').fill('0300 1234567')
   await page.getByLabel('Email').fill('information@example.edu')
   await page.getByLabel('Website').fill('www.example.edu')
-  await button(page, 'Save details').click()
+  await button(page, 'Use once').click()
   await page
     .getByLabel('Homework', { exact: true })
     .fill('English: Read.\nاردو: سبق پڑھیں۔\nArt: Paint.\nMusic: Sing.\nSports: Run.')
@@ -79,7 +88,10 @@ test('generator opens directly at desktop and mobile sizes', async ({ page, requ
   expect(errors).toEqual([])
 })
 
-test('personalized school is shared, persists locally and never changes Orbit', async ({ page }) => {
+test('saved school and logo follow the account across devices and never change Orbit', async ({
+  page,
+  browser,
+}) => {
   await page.goto('/')
   await expect(canvas(page)).toBeVisible()
   const demo = await signature(page)
@@ -110,6 +122,16 @@ test('personalized school is shared, persists locally and never changes Orbit', 
   await expect(page.getByRole('img', { name: 'School logo' })).toHaveAttribute('src', /^data:image/)
   await button(page, 'Teal').click()
   await button(page, 'Save details').click()
+  await authenticate(page, 'principal', true, true)
+  const savedState = await page.context().storageState()
+  expect(savedState.cookies.find((c) => c.name === 'diary_session')?.expires).toBeGreaterThan(
+    Date.now() / 1000,
+  )
+  expect(JSON.stringify(savedState.origins)).not.toContain('Test College')
+  const restored = await browser.newPage({ storageState: savedState })
+  await restored.goto('/')
+  await expect(restored.getByText('Test College')).toBeVisible()
+  await restored.close()
   await expect.poll(async () => (await signature(page)) !== classic).toBe(true)
   await page.screenshot({ path: 'test-results/classic.png', fullPage: true })
   await page.getByLabel('Template').selectOption('orbit')
@@ -128,9 +150,183 @@ test('personalized school is shared, persists locally and never changes Orbit', 
   await expect(page.getByLabel('Phone number')).toHaveValue('0300 1234567')
   await expect(page.getByLabel('Email')).toHaveValue('office@example.edu')
   await expect(page.getByLabel('Website')).toHaveValue('www.example.edu')
+  const otherDevice = await browser.newPage()
+  await otherDevice.goto('/')
+  await expect(otherDevice.getByText('Test College')).toHaveCount(0)
+  await button(otherDevice, 'Sign in').click()
+  await authenticate(otherDevice, 'principal')
+  await button(otherDevice, 'School details').click()
+  await expect(otherDevice.getByLabel('School or college name')).toHaveValue('Test College')
+  await expect(otherDevice.getByLabel('Phone number')).toHaveValue('0300 1234567')
+  await expect(otherDevice.getByRole('img', { name: 'School logo' })).toHaveAttribute('src', /^data:image/)
+  await otherDevice.close()
   await button(page, 'Restore demo').click()
   await button(page, 'Save details').click()
   await expect.poll(async () => (await signature(page)) === demo).toBe(true)
+})
+
+test('sign out clears all tabs and the next account cannot see the previous school', async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'diary.school.v1',
+      JSON.stringify({
+        school: 'Old shared school',
+        campus: '',
+        signatures: true,
+        logo: '',
+        theme: 'teal',
+      }),
+    ),
+  )
+  await page.goto('/')
+  await button(page, 'Sign in').click()
+  await button(page, 'Create account').click()
+  await page.screenshot({ path: 'test-results/register.png' })
+  await authenticate(page, 'owner-a', true)
+  const name = page.getByLabel('School or college name')
+  await expect(name).toHaveValue('Greenwood Public School')
+  await name.fill('A Private Academy')
+  await button(page, 'Save details').click()
+  await expect(page.getByText('A Private Academy')).toBeVisible()
+  await page.getByLabel('Homework', { exact: true }).fill('Private assignment')
+  const otherTab = await page.context().newPage()
+  await otherTab.goto('/')
+  await button(otherTab, 'School details').click()
+  await expect(otherTab.getByLabel('School or college name')).toHaveValue('A Private Academy')
+  await button(page, 'Sign out').click()
+  await expect(button(page, 'Sign in')).toBeVisible()
+  await expect(otherTab.getByRole('dialog')).toHaveCount(0)
+  await expect(otherTab.getByText('A Private Academy')).toHaveCount(0)
+  await otherTab.close()
+  await expect(page.getByLabel('Homework', { exact: true })).not.toHaveValue('Private assignment')
+  await page.setViewportSize({ width: 320, height: 680 })
+  await button(page, 'Sign in').click()
+  await button(page, 'Create account').click()
+  expect(await page.getByRole('dialog').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await authenticate(page, 'owner-b', true)
+  await expect(name).toHaveValue('Greenwood Public School')
+  await name.fill('B School')
+  await button(page, 'Save details').click()
+  await expect(page.getByText('B School')).toBeVisible()
+  await button(page, 'Sign out').click()
+  await button(page, 'Sign in').click()
+  await authenticate(page, 'owner-a')
+  await expect(page.getByText('A Private Academy')).toBeVisible()
+  await expect(page.getByText('B School')).toHaveCount(0)
+})
+
+test('Orbit keeps the full artwork on empty, single-subject and overflow pages', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Template').selectOption('orbit')
+  const sheet = canvas(page)
+  const notes = page.getByLabel('Homework', { exact: true })
+  await expect(sheet).toHaveAttribute('width', '1730')
+  await expect(sheet).toHaveAttribute('height', '1208')
+  const empty = await signature(page)
+  await notes.fill('Maths: Finish page 4.')
+  await expect(button(page, 'PNG')).toBeEnabled()
+  await expect(sheet).toHaveAttribute('height', '1208')
+  expect((await signature(page)) === empty).toBe(false)
+  await sheet.screenshot({ path: 'test-results/orbit-single.png' })
+  const download = page.waitForEvent('download')
+  await button(page, 'PNG').click()
+  const png = await readFile(await (await download).path())
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1730, 1208])
+
+  await page.getByRole('switch').check()
+  await notes.fill('Maths: ' + Array.from({ length: 20 }, (_, i) => 'Solve question ' + (i + 1)).join('\n'))
+  await expect(page.getByText('Page 1 of 2')).toBeVisible()
+  await expect(sheet).toHaveAttribute('height', '1208')
+  await button(page, 'Next page').click()
+  await expect(page.getByText('Page 2 of 2')).toBeVisible()
+  await expect(sheet).toHaveAttribute('height', '1208')
+  // The subject column has a white background. Check for text between its borders.
+  const hasSubject = await sheet.evaluate((el) => {
+    const pixels = el.getContext('2d').getImageData(54, 430, 164, 180).data
+    return pixels.some((v, i) => i % 4 === 0 && v < 100)
+  })
+  expect(hasSubject).toBe(true)
+  await sheet.screenshot({ path: 'test-results/orbit-continuation.png' })
+  const saving = page.waitForEvent('download')
+  await button(page, 'Download PDF').click()
+  const pdf = await readFile(await (await saving).path())
+  expect(pdf.toString('latin1')).toContain('/Count 2')
+})
+
+test('Orbit starts empty and shows only entered subjects with optional classwork', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Template').selectOption('orbit')
+  const toggle = page.getByRole('switch', { name: 'Classwork column' })
+  const subjects = page.getByLabel('Subject', { exact: true })
+  const classwork = page.getByLabel('Classwork', { exact: true })
+  await expect(toggle).toBeEnabled()
+  await expect(toggle).not.toBeChecked()
+  await expect(page.getByText(/Class subjects:/)).toHaveCount(0)
+  await button(page, 'Edit diary').click()
+  await expect(subjects).toHaveCount(0)
+  await page.getByLabel('Homework notes').fill('Art: Paint a tree.\nMaths: Finish page 4.')
+  await button(page, 'Generate diary').click()
+  await expect(subjects).toHaveCount(2)
+  await expect(subjects.first()).toHaveValue('Art')
+  await expect(subjects.last()).toHaveValue('Maths')
+  await expect(classwork).toHaveCount(0)
+  await page.getByLabel('Class', { exact: true }).selectOption('9th')
+  await expect(subjects).toHaveCount(2)
+  await expect(button(page, 'PNG')).toBeEnabled()
+  const homeworkOnly = await signature(page)
+  await canvas(page).screenshot({ path: 'test-results/orbit-homework.png' })
+  await toggle.check()
+  await expect(classwork).toHaveCount(2)
+  await expect(button(page, 'PNG')).toBeEnabled()
+  expect((await signature(page)) === homeworkOnly).toBe(false)
+  await classwork.last().fill('Fractions')
+  await expect(button(page, 'PNG')).toBeEnabled()
+  await canvas(page).screenshot({ path: 'test-results/orbit-classwork.png' })
+  await toggle.uncheck()
+  await expect(classwork).toHaveCount(0)
+  await expect(button(page, 'PNG')).toBeEnabled()
+  expect((await signature(page)) === homeworkOnly).toBe(true)
+  const downloading = page.waitForEvent('download')
+  await button(page, 'PNG').click()
+  const png = await readFile(await (await downloading).path())
+  expect(png.equals(Buffer.from(homeworkOnly.split(',')[1], 'base64'))).toBe(true)
+  const saving = page.waitForEvent('download')
+  await button(page, 'Download PDF').click()
+  const pdf = await readFile(await (await saving).path())
+  expect(pdf.toString('latin1')).toContain('/Count 1')
+  await toggle.check()
+  await expect(classwork.last()).toHaveValue('Fractions')
+  await button(page, 'Clear').click()
+  await button(page, 'Generate diary').click()
+  await expect(subjects).toHaveCount(0)
+})
+
+test('Orbit skips class placeholders and respects the switch during generation', async ({ page }) => {
+  await page.route('**/api/diary', (route) =>
+    route.fulfill({
+      json:
+        route.request().method() === 'GET'
+          ? { enabled: true }
+          : { rows: [{ name: 'Maths', cw: 'Add', text: 'Page 4' }] },
+    }),
+  )
+  await page.goto('/')
+  await page.getByLabel('Homework', { exact: true }).fill('Maths: CW: Add | HW: Page 3')
+  await button(page, 'Edit diary').click()
+  await page.getByLabel('Homework', { exact: true }).nth(2).fill('Page 4')
+  const subjects = page.getByLabel('Subject', { exact: true })
+  await expect(subjects).toHaveCount(9)
+  await page.getByLabel('Template').selectOption('orbit')
+  await expect(subjects).toHaveCount(1)
+  await expect(subjects.first()).toHaveValue('Maths')
+  await expect(page.getByLabel('Homework notes')).toHaveValue('Maths: CW: Add | HW: Page 4')
+  await page.getByRole('switch').uncheck()
+  await button(page, 'Generate diary').click()
+  await expect(page.getByRole('status')).toContainText('OpenAI')
+  await expect(page.getByRole('switch')).not.toBeChecked()
+  await expect(subjects).toHaveCount(1)
+  await page.getByLabel('Template').selectOption('classic')
+  await expect(subjects).toHaveCount(9)
 })
 
 test('class and homework editing, zoom, pages and downloads', async ({ page }) => {

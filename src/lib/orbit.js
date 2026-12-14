@@ -6,11 +6,38 @@ export const LAYOUT = {
   dayBox: [492, 87, 649, 130],
   dateBox: [653, 87, 839, 130],
 }
-// Template copy with grid lines + old subject labels removed (watermark kept), so the body can be
-// stretched without distorting the lines. Lines are redrawn afterwards at their new positions.
+export function orbitColumns(withCW) {
+  const [left, subjectEnd, , right] = LAYOUT.cols
+  return withCW ? LAYOUT.cols : [left, subjectEnd, right]
+}
+
+const rowHeights = LAYOUT.rows.slice(1).map((y, i) => y - LAYOUT.rows[i])
+export const minOrbitRow = Math.min(...rowHeights)
+export const orbitBodyHeight = LAYOUT.rows.at(-1) - LAYOUT.rows[0]
+
+// Empty lines belong to the artwork only. Taller assignments can use their space.
+export function fillOrbitGrid(items) {
+  let remaining = orbitBodyHeight - items.reduce((sum, item) => sum + item.height, 0)
+  while (remaining >= minOrbitRow && items.length < rowHeights.length) {
+    items.push({ height: minOrbitRow })
+    remaining -= minOrbitRow
+  }
+  const originalGrid =
+    items.length === rowHeights.length && items.every((item, i) => item.height <= rowHeights[i])
+  items.forEach((item, i) => {
+    if (originalGrid) item.height = rowHeights[i]
+    else {
+      const extra = Math.round(remaining / (items.length - i))
+      item.height += extra
+      remaining -= extra
+    }
+  })
+}
+
+// Keep the watermark and remove the printed grid and subject names before drawing the user's rows.
 const mkCanvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h })
 let cached
-export function cleanBody(img) {
+export function cleanTemplate(img) {
   if (cached) return cached
   const { rows, cols } = LAYOUT
   const W = img.width, H = img.height, top = rows[0] + 1
@@ -27,7 +54,18 @@ export function cleanBody(img) {
   x.fillRect(cols[0] + 1, top, cols[1] - cols[0] - 1, H - top)
   x.fillRect(844, top, 21, H - top)
   x.fillRect(0, H - 9, W, 9)
-  cached = { body: c, lineColor }
+
+  // The headings are part of the image. Merge the cells using their original background
+  // and re-center the printed HOME WORK and TOPIC labels for the homework-only header.
+  function mergeHeading(left, y, height, labelX, width) {
+    const right = cols.at(-1)
+    x.drawImage(img, 510, y, 1, height, left + 1, y, right - left - 1, height)
+    const labelLeft = Math.round((left + right - width) / 2)
+    x.drawImage(img, labelX, y, width, height, labelLeft, y, width, height)
+  }
+  mergeHeading(cols[0], 145, 37, 580, 174)
+  mergeHeading(cols[1], 183, 29, 624, 86)
+  cached = { template: c, lineColor }
   return cached
 }
 

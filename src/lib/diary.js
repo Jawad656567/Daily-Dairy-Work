@@ -33,36 +33,26 @@ export const defaults = {
   template: 'campus',
   urduFont: 'nastaliq',
   fontSize: 16,
-  showClasswork: false,
+  showClasswork: null,
 }
 
-export const schoolKey = 'diary.school.v1'
-export function loadSchool() {
-  try {
-    const profile = JSON.parse(localStorage.getItem(schoolKey))
-    if (
-      profile &&
-      typeof profile.school === 'string' &&
-      profile.school.trim() &&
-      typeof profile.campus === 'string' &&
-      typeof profile.signatures === 'boolean' &&
-      Object.hasOwn(themes, profile.theme) &&
-      typeof profile.logo === 'string' &&
-      (!profile.logo || profile.logo === 'none' || profile.logo.startsWith('data:image/png;base64,'))
-    ) {
-      const saved = { ...demoSchool }
-      for (const key of Object.keys(saved)) {
-        if (typeof profile[key] === typeof saved[key]) saved[key] = profile[key]
-      }
-      // Old profiles used blue by default and had no separate contact fields.
-      if (!Object.hasOwn(profile, 'address') && saved.theme === 'blue') saved.theme = 'teal'
-      return saved
-    }
-  } catch {
-    // A blocked or corrupt local store should not prevent generating a diary.
-  }
-  return demoSchool
-}
+export const schoolFields = [
+  { key: 'school', label: 'School or college name', required: true, maxLength: 80 },
+  { key: 'campus', label: 'Campus or branch', placeholder: 'Main Campus', maxLength: 100 },
+  { key: 'motto', label: 'School motto', placeholder: 'Learning for life', maxLength: 120 },
+  { key: 'session', label: 'Academic session', placeholder: '2026–27', maxLength: 32 },
+  {
+    key: 'address',
+    label: 'Full address',
+    placeholder: 'Street, city and postal code',
+    maxLength: 180,
+    full: true,
+  },
+  { key: 'phone', label: 'Phone number', type: 'tel', placeholder: '+92 300 1234567', maxLength: 45 },
+  { key: 'email', label: 'Email', type: 'email', placeholder: 'office@example.edu', maxLength: 100 },
+  { key: 'website', label: 'Website', placeholder: 'www.example.edu', maxLength: 100 },
+]
+
 export function today(now = new Date()) {
   return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
     .map((v) => String(v).padStart(2, '0'))

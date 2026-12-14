@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Plus, Trash2, WandSparkles } from 'lucide-react'
 import { CLASSES, CLASS_SUBJECTS } from '../config/subjects'
-import { arrangeRows, classRows, dateInfo, defaults, sample, templates, today } from '../lib/diary'
+import { arrangeRows, dateInfo, defaults, sample, templates, today } from '../lib/diary'
 import { blankRow, formatRows, hasWork, parseHomework } from '../lib/parseHomework'
 import { generateAssignments } from '../lib/generate'
 import DiaryPreview from './DiaryPreview'
@@ -98,20 +98,15 @@ export default function Diary({ profile }) {
   const { dayName } = dateInfo(date)
   const { template, urduFont, fontSize } = options
   const orbit = template === 'orbit'
-  const withCW = orbit || options.showClasswork
+  const withCW = options.showClasswork ?? false
   // A sample is just a starting view. Only actual user input follows the user into Orbit.
   const isDemo = !draft && !orbit
   const text = draft?.text ?? (isDemo ? sample : '')
-  const rows = useMemo(
-    () =>
-      draft?.rows ??
-      (isDemo
-        ? demoAssignments
-          ? arrangeRows(cls, demoAssignments)
-          : parseHomework(sample)
-        : classRows(cls, text)),
-    [draft, isDemo, demoAssignments, cls, text],
-  )
+  const rows = useMemo(() => {
+    if (orbit) return draft?.assignments ?? []
+    if (!draft) return demoAssignments ? arrangeRows(cls, demoAssignments) : parseHomework(sample)
+    return draft.classRows ?? arrangeRows(cls, draft.assignments)
+  }, [draft, orbit, demoAssignments, cls])
   const data = useMemo(
     () => ({
       cls,
@@ -128,6 +123,14 @@ export default function Diary({ profile }) {
     pending.current = null
     setSource('')
   }
+  function detectClasswork(assignments) {
+    // Auto-show pasted classwork until the user makes an explicit choice.
+    if (assignments?.some((row) => row.cw)) {
+      setOptions((current) =>
+        current.showClasswork === null ? { ...current, showClasswork: true } : current,
+      )
+    }
+  }
   async function generate() {
     if (pending.current) return
     const controller = new AbortController()
@@ -137,27 +140,26 @@ export default function Diary({ profile }) {
     if (controller.signal.aborted) return
     pending.current = null
     if (isDemo) setDemoAssignments(result.rows ?? parseHomework(sample))
-    else if (result.rows) setDraft({ text, rows: arrangeRows(cls, result.rows) })
-    if (result.rows?.some((row) => row.cw)) configure({ showClasswork: true })
+    else if (result.rows) setDraft({ text, assignments: result.rows })
+    detectClasswork(result.rows)
     edit(result.source)
   }
   function updateText(value) {
     cancelGeneration()
-    const next = classRows(cls, value)
-    setDraft({ text: value, rows: next })
-    if (!options.showClasswork && next.some((row) => row.cw)) configure({ showClasswork: true })
+    const assignments = parseHomework(value)
+    setDraft({ text: value, assignments })
+    detectClasswork(assignments)
   }
   function changeClass(value) {
     if (value === cls) return
     cancelGeneration()
     setCls(value)
-    if (draft) {
-      const filled = draft.rows.filter(hasWork)
-      setDraft({ text: formatRows(filled), rows: arrangeRows(value, filled) })
-    }
+    if (draft?.classRows) setDraft({ text: draft.text, assignments: draft.assignments })
   }
   function updateRows(value) {
-    setDraft({ text: formatRows(value), rows: value })
+    // Keep edits to the class list without turning its placeholders into Orbit subjects.
+    const assignments = orbit ? value : value.filter(hasWork)
+    setDraft({ text: formatRows(assignments), assignments, classRows: orbit ? undefined : value })
   }
   function edit(generatedBy = '') {
     pending.current?.abort()
@@ -241,11 +243,10 @@ export default function Diary({ profile }) {
               onChange={(e) => configure({ fontSize: Number(e.target.value) })}
             />
           </label>
-          <label className="check" title={orbit ? 'Original Orbit always includes classwork' : undefined}>
+          <label className="check">
             <input
               type="checkbox"
               role="switch"
-              disabled={orbit}
               checked={withCW}
               onChange={(e) => configure({ showClasswork: e.target.checked })}
             />
@@ -260,11 +261,16 @@ export default function Diary({ profile }) {
             aria-label={editing ? 'Homework notes' : 'Homework'}
             value={text}
             onChange={(e) => updateText(e.target.value)}
-            placeholder={'Maths: Exercise 3.1, questions 1–4\nEnglish: Read chapter 2.\nاردو: سبق پڑھیں۔'}
+            placeholder={
+              orbit
+                ? 'Paste homework here'
+                : 'Maths: Exercise 3.1, questions 1–4\nEnglish: Read chapter 2.\nاردو: سبق پڑھیں۔'
+            }
           />
           <small>
-            Class subjects: {CLASS_SUBJECTS[cls].map((s) => s.name).join(', ')}. Additional subjects are
-            included automatically.
+            {orbit
+              ? 'Paste one subject per line. Only subjects you enter will appear.'
+              : `Class subjects: ${CLASS_SUBJECTS[cls].map((s) => s.name).join(', ')}. Additional subjects are included automatically.`}
           </small>
         </label>
         <div className="between">

@@ -11,6 +11,14 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+!.env.example
+.school-data/
+.before-diary-only.zip
+test-results/
+playwright-report/
+*.sqlite*
 
 # Editor directories and files
 .vscode/*

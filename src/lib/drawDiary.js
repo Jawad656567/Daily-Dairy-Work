@@ -1,143 +1,344 @@
-// Pixel layout measured from the template image (865 x 604).
-export const LAYOUT = {
-  rows: [212, 250, 283, 323, 356, 391, 424, 457, 490, 525, 558, 591], // 11 rows
-  cols: [24, 112, 491, 843], // table edges: subject | class work | home work
-  classBox: [492, 24, 839, 83],
-  dayBox: [492, 87, 649, 130],
-  dateBox: [653, 87, 839, 130],
-}
-export const SCALE = 2
-export const URDU_FONTS = {
-  nastaliq: { css: '"Noto Nastaliq Urdu"', lh: 1.95 },
-  naskh: { css: '"Noto Naskh Arabic"', lh: 1.5 },
-}
-const SERIF = '"Times New Roman", Times, serif'
-const RTL = /[\u0590-\u08FF\uFB50-\uFEFF]/
+import campus from '../campus.svg'
+import crest from '../crest.svg'
+import { classLabel, dateInfo, themes } from './diary.js'
+import { hasWork } from './parseHomework.js'
+import { LAYOUT, cleanBody } from './orbit.js'
 
-const loadImg = (src) =>
-  new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src })
-const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c }
+const sans = '"DM Sans Variable", sans-serif'
+const serif = 'Georgia, "Times New Roman", serif'
+const rtl = /[\u0590-\u08ff\ufb50-\ufeff]/
+const images = new Map()
 
-function wrap(ctx, text, maxW) {
-  const lines = []; let cur = ''
-  for (const w of text.split(/\s+/)) {
-    const t = cur ? cur + ' ' + w : w
-    if (ctx.measureText(t).width <= maxW || !cur) cur = t
-    else { lines.push(cur); cur = w }
+function load(src) {
+  if (src.startsWith('data:image/png')) {
+    for (const key of images.keys()) {
+      if (key !== src && key.startsWith('data:image/png')) images.delete(key)
+    }
   }
-  if (cur) lines.push(cur)
+  if (!images.has(src)) {
+    const img = new Image()
+    img.src = src
+    images.set(
+      src,
+      img
+        .decode()
+        .then(() => img)
+        .catch((error) => {
+          images.delete(src)
+          throw error
+        }),
+    )
+  }
+  return images.get(src)
+}
+
+function wrap(ctx, text, width) {
+  const lines = []
+  for (const part of text.split('\n')) {
+    let line = ''
+    for (const word of part.trim().split(/\s+/)) {
+      const next = line ? line + ' ' + word : word
+      if (ctx.measureText(next).width <= width) {
+        line = next
+        continue
+      }
+      if (line) lines.push(line)
+      line = ''
+      if (ctx.measureText(word).width <= width) line = word
+      else
+        for (const char of word) {
+          if (ctx.measureText(line + char).width > width) {
+            lines.push(line)
+            line = ''
+          }
+          line += char
+        }
+    }
+    if (line) lines.push(line)
+  }
   return lines
 }
 
-// Same font size for every row; the row grows taller when it needs more lines.
-function layoutText(ctx, text, fs, uf, maxW) {
-  const rtl = RTL.test(text)
-  ctx.font = `${fs}px ${rtl ? uf.css : SERIF}`
-  const lines = wrap(ctx, text, maxW)
-  const lh = fs * (rtl ? uf.lh : 1.25)
-  return { rtl, lines, lh, height: lines.length * lh + 10 }
+function cell(ctx, value, width, size, { urduFont }, bold = false) {
+  const urdu = rtl.test(value)
+  const face = urduFont === 'naskh' ? '"Noto Naskh Arabic"' : '"Noto Nastaliq Urdu"'
+  const font = (bold ? '700 ' : '450 ') + size + 'px "DM Sans Variable", ' + face + ', sans-serif'
+  const lineHeight = Math.ceil(size * (urdu ? (urduFont === 'naskh' ? 1.8 : 2.25) : 1.38))
+  ctx.font = font
+  return { font, lines: wrap(ctx, value, width), lineHeight }
 }
 
-// Template copy with grid lines + old subject labels removed (watermark kept), so the body can be
-// stretched without distorting the lines. Lines are redrawn afterwards at their new positions.
-function cleanBody(img) {
-  const { rows, cols } = LAYOUT
-  const W = img.width, H = img.height, top = rows[0] + 1
-  const c = mkCanvas(W, H), x = c.getContext('2d')
-  x.drawImage(img, 0, 0)
-  const lineData = x.getImageData(300, rows[1], 1, 1).data
-  const lineColor = lineData[0] + lineData[1] + lineData[2] > 300 ? '#000' : `rgb(${lineData[0]},${lineData[1]},${lineData[2]})`
-  const snap = (src) => { const s = mkCanvas(W, H); s.getContext('2d').drawImage(src, 0, 0); return s }
-  let s = snap(c)
-  for (const xx of cols) x.drawImage(s, xx - 3, top, 1, H - top, xx - 1, top, 3, H - top)
-  s = snap(c)
-  for (const y of rows.slice(1)) x.drawImage(s, 0, y - 3, W, 1, 0, y - 1, W, 3)
-  x.fillStyle = '#fff'
-  x.fillRect(cols[0] + 1, top, cols[1] - cols[0] - 1, H - top)
-  return { body: c, lineColor }
+function paintCell(ctx, data, x1, x2, y, height, color, center = false) {
+  ctx.font = data.font
+  ctx.fillStyle = color
+  ctx.textBaseline = 'alphabetic'
+  const top = y + (height - data.lines.length * data.lineHeight) / 2
+  data.lines.forEach((line, i) => {
+    const isRTL = rtl.test(line.match(/\p{L}/u)?.[0] || '')
+    ctx.direction = isRTL ? 'rtl' : 'ltr'
+    ctx.textAlign = center ? 'center' : isRTL ? 'right' : 'left'
+    const m = ctx.measureText(line)
+    const mid = top + data.lineHeight * (i + 0.5)
+    ctx.fillText(
+      line,
+      center ? (x1 + x2) / 2 : isRTL ? x2 : x1,
+      mid + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2,
+      x2 - x1,
+    )
+  })
 }
 
-export async function drawDiary(canvas, { cls, dateStr, dayName, rows: items0 = [], urduFont, fontSize = 15 }) {
-  const tok = (canvas._tok = (canvas._tok || 0) + 1)
-  const uf = URDU_FONTS[urduFont] || URDU_FONTS.nastaliq
-  const [img] = await Promise.all([
-    loadImg('./template.png'),
-    document.fonts.load(`16px ${uf.css}`, 'اردو'),
-    document.fonts.load(`bold 16px ${SERIF}`),
-  ])
-  if (tok !== canvas._tok) return
-  const { rows, cols } = LAYOUT
-  const W = img.width, H = img.height, top = rows[0]
+function headerText(ctx, value, x, y, font, color, width, align = 'left') {
+  ctx.font = font
+  ctx.fillStyle = color
+  ctx.direction = rtl.test(value) ? 'rtl' : 'ltr'
+  ctx.textAlign = align
+  ctx.textBaseline = 'middle'
+  ctx.fillText(value, x, y, width)
+}
 
-  // 1) row heights
-  const mctx = mkCanvas(10, 10).getContext('2d')
-  const maxW = cols[3] - cols[2] - 14
-  const items = []
-  let extra = 0
-  const heights = []
-  for (let i = 0; i < rows.length - 1; i++) {
-    const base = rows[i + 1] - rows[i]
-    const hw = items0[i] && items0[i].text && items0[i].text.trim()
-    const t = hw ? layoutText(mctx, hw, fontSize, uf, maxW) : null
-    const h = t ? Math.max(base, Math.ceil(t.height)) : base
-    items.push(t); heights.push(h); extra += h - base
-  }
-
-  // 2) canvas = top part (unchanged) + stretched watermark body + redrawn grid
-  canvas.width = W * SCALE; canvas.height = (H + extra) * SCALE
-  const ctx = canvas.getContext('2d')
-  ctx.scale(SCALE, SCALE)
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H + extra)
-  ctx.drawImage(img, 0, 0, W, top + 1, 0, 0, W, top + 1)
+function orbitHeader(ctx, img, doc, height) {
   const { body, lineColor } = cleanBody(img)
-  ctx.drawImage(body, 0, top + 1, W, H - top - 1, 0, top + 1, W, H - top - 1 + extra)
-
-  const ys = [top]
-  heights.forEach((h) => ys.push(ys[ys.length - 1] + h))
+  ctx.drawImage(img, 20, 0, 825, 213, 20, 0, 825, 213)
+  ctx.drawImage(body, 0, 213, 865, 391, 0, 213, 865, height - 213)
+  const { dateStr, dayName } = dateInfo(doc.date)
+  const labels = ['Diary ' + classLabel(doc.cls, doc.section), 'Day: ' + dayName, 'Date: ' + dateStr]
+  ;[LAYOUT.classBox, LAYOUT.dayBox, LAYOUT.dateBox].forEach(([x, y, r, b], i) => {
+    ctx.fillStyle = '#d7dde5'
+    ctx.fillRect(x, y, r - x, b - y)
+    headerText(
+      ctx,
+      labels[i],
+      (x + r) / 2,
+      (y + b) / 2,
+      (i ? 'bold 16px ' : '30px ') + serif,
+      '#151515',
+      r - x - 6,
+      'center',
+    )
+  })
   ctx.fillStyle = lineColor
-  ys.slice(1).forEach((y) => ctx.fillRect(cols[0], y, cols[3] - cols[0] + 1, 1))
-  cols.forEach((x) => ctx.fillRect(x, top, 1, ys[ys.length - 1] - top + 1))
+  for (const x of LAYOUT.cols) ctx.fillRect(x, 212, 1, height - 224)
+}
 
-  // 3) header: class, day, date
-  const d = ctx.getImageData(500 * SCALE, 40 * SCALE, 1, 1).data
-  const hdrFill = `rgb(${d[0]},${d[1]},${d[2]})`
-  const rect = (b) => { ctx.fillStyle = hdrFill; ctx.fillRect(b[0], b[1], b[2] - b[0], b[3] - b[1]) }
-  const center = (txt, b, font) => {
-    ctx.font = font; ctx.fillStyle = '#000'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.direction = 'ltr'
-    ctx.fillText(txt, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 + 1)
+// Subject pictograms are drawn as vectors at export resolution.
+const symbols = {
+  English: ['#366bb1', 'M2 5Q7 3 12 6Q17 3 22 5V20Q17 18 12 21Q7 18 2 20ZM12 6V21'],
+  Maths: ['#8654b3', 'M3 6H11M7 2V10M15 6H22M4 14L10 20M4 20L10 14M15 15H22M15 19H22'],
+  Urdu: ['#d0782f', 'M4 20L7 14L17 4Q19 2 21 5L10 17ZM15 6L19 9M3 22H20'],
+  Science: ['#11857b', 'M9 3H15M10 3V10L4 19Q3 21 6 21H18Q21 21 20 19L14 10V3M8 14H16'],
+  Computer: ['#3b77ae', 'M2 4H22V17H2ZM12 17V21M7 21H17'],
+  Islamiat: ['#288964', 'M20 15A9 9 0 1 1 9 4A8 8 0 0 0 20 15ZM18 3V9M15 6H21'],
+}
+function icon(ctx, name, x, y) {
+  const [color, path] = symbols[name] || ['#5e7290', 'M5 3H19V21H5ZM9 8H15M9 12H15M9 16H12']
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.strokeStyle = color
+  ctx.lineWidth = 2
+  ctx.lineCap = ctx.lineJoin = 'round'
+  ctx.stroke(new Path2D(path))
+  ctx.restore()
+}
+
+function drawLogo(ctx, image, x, y, width, height) {
+  const scale = Math.min(width / image.width, height / image.height)
+  const w = image.width * scale,
+    h = image.height * scale
+  ctx.drawImage(image, x + (width - w) / 2, y + (height - h) / 2, w, h)
+}
+
+function schoolLayout(ctx, style, badge) {
+  const { school, campus, session, motto, address, phone, email, website } = style
+  const illustrated = style.template === 'campus'
+  const width = illustrated ? (badge ? 400 : 468) : badge ? 712 : 802
+  const subtitle = [campus, session && 'Session ' + session].filter(Boolean).join('  •  ')
+  const name = cell(ctx, school, width, rtl.test(school) ? 23 : 27, style, true)
+  if (!rtl.test(school)) {
+    name.font = 'bold ' + (illustrated ? 26 : 31) + 'px ' + serif
+    ctx.font = name.font
+    name.lines = wrap(ctx, school, width)
   }
-  rect(LAYOUT.classBox); rect(LAYOUT.dayBox); rect(LAYOUT.dateBox)
-  const ordinal = /^\d/.test(cls)
-  const num = ordinal ? cls.replace(/\D+/g, '') : cls, suf = ordinal ? cls.replace(/\d+/g, '') : ''
-  const f = `30px ${SERIF}`, fs = `18px ${SERIF}`
-  ctx.font = f; const w1 = ctx.measureText(`Diary Class: ${num}`).width
-  ctx.font = fs; const w2 = ctx.measureText(suf).width
-  const sx = (LAYOUT.classBox[0] + LAYOUT.classBox[2]) / 2 - (w1 + w2) / 2
-  ctx.fillStyle = '#000'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.direction = 'ltr'
-  ctx.font = f; ctx.fillText(`Diary Class: ${num}`, sx, 56)
-  ctx.font = fs; ctx.fillText(suf, sx + w1, 46)
-  center(`Day:: ${dayName}`, LAYOUT.dayBox, `bold 15px ${SERIF}`)
-  center(`Date ${dateStr}`, LAYOUT.dateBox, `bold 15px ${SERIF}`)
+  const lines = [name, cell(ctx, subtitle, width, 17, style), cell(ctx, motto, width, 16, style)]
+  const contact = [address, [phone, email, website].filter(Boolean).join('   •   ')]
+    .filter(Boolean)
+    .join('\n')
+  const footer = cell(ctx, contact, 810, 16, style)
+  const blockHeight = lines.reduce((total, line) => total + line.lineHeight * line.lines.length, 0)
+  let textWidth = 0
+  for (const line of lines) {
+    ctx.font = line.font
+    for (const text of line.lines) textWidth = Math.max(textWidth, ctx.measureText(text).width)
+  }
+  return {
+    lines,
+    textWidth,
+    blockHeight,
+    footer,
+    top: (illustrated ? 290 : 266) + Math.max(0, blockHeight - 72),
+    footerHeight: contact ? 22 + footer.lines.length * footer.lineHeight : 0,
+  }
+}
 
-  // 4) subject labels + homework
-  for (let i = 0; i < heights.length; i++) {
-    const subj = items0[i]
-    if (!subj) continue
-    const y0 = ys[i], y1 = ys[i + 1]
-    if (subj.name && subj.name.trim()) {
-    const lrtl = RTL.test(subj.name)
-    const lf = (z) => (lrtl ? `${z}px ${uf.css}` : `bold ${z}px ${SERIF}`)
-    let ls = 14
-    ctx.font = lf(ls)
-    while (ls > 7 && ctx.measureText(subj.name).width > cols[1] - cols[0] - 10) { ls -= 0.5; ctx.font = lf(ls) }
-    center(subj.name, [cols[0], y0, cols[1], y1], lf(ls))
+function schoolHeader(ctx, doc, art, badge, cols, layout) {
+  const { template, theme } = doc.style
+  const [, color, tint] = themes[theme]
+  const isCampus = template === 'campus'
+  const { longDate, dayName } = dateInfo(doc.date)
+  const title = doc.style.showClasswork ? 'Daily Diary' : 'Homework Diary'
+  const { top, lines, blockHeight, textWidth } = layout
+  const h = top - 122
+  const center = isCampus ? h - 112 : h - 95
+  const midY = center - Math.max(0, blockHeight - 72) / 2
+  const left = isCampus ? (badge ? 107 : 40) : badge ? 110 : 40
+  const right = isCampus ? 508 : 860
+  if (isCampus) {
+    ctx.fillStyle = tint
+    ctx.fillRect(0, 0, 900, h)
+    ctx.drawImage(art, 494, h - 164, 406, 164)
+    headerText(ctx, title, 39, h - 43, 'bold 46px ' + serif, color, 448)
+  } else {
+    headerText(ctx, title, 450, h - 31, 'bold 27px ' + serif, '#273648', 480, 'center')
+    ctx.fillStyle = color
+    for (const x of [40, 600]) ctx.fillRect(x, h - 32, 260, 1)
+  }
+  if (badge) drawLogo(ctx, badge, isCampus ? 38 : 450 - textWidth / 2 - 45, midY - 32, 55, 64)
+  let y = midY - blockHeight / 2
+  lines.forEach((line, i) => {
+    const height = line.lines.length * line.lineHeight
+    paintCell(ctx, line, left, right, y, height, i ? '#395758' : isCampus ? '#183b39' : color, !isCampus)
+    y += height
+  })
+  ctx.fillStyle = color
+  ctx.fillRect(0, h, 900, 3)
+  const meta = [
+    ['Class', doc.cls + (doc.section.trim() ? ' – ' + doc.section.trim() : '')],
+    ['Day', dayName],
+    ['Date', longDate],
+  ]
+  meta.forEach(([label, value], i) => {
+    const x = [40, 327, 625][i]
+    headerText(ctx, label + ':', x, h + 41, '500 19px ' + sans, '#58616b', 62)
+    headerText(ctx, value, x + [61, 50, 57][i], h + 41, '700 19px ' + sans, '#1c2e39', 171)
+  })
+  ctx.fillStyle = color
+  ctx.beginPath()
+  ctx.roundRect(40, top - 46, 820, 46, [8, 8, 0, 0])
+  ctx.fill()
+  const headers = cols.length === 4 ? ['Subject', 'Classwork', 'Homework'] : ['Subject', 'Homework']
+  headers.forEach((label, i) =>
+    headerText(ctx, label, cols[i] + 19, top - 22, '700 18px ' + sans, '#fff', 160),
+  )
+}
+
+export async function prepareDiary(doc) {
+  const { style } = doc
+  const { template, fontSize, theme } = style
+  const original = template === 'orbit',
+    illustrated = template === 'campus'
+  const urdu = style.urduFont === 'naskh' ? 'Noto Naskh Arabic' : 'Noto Nastaliq Urdu'
+  const [art, badge] = await Promise.all([
+    original ? load(import.meta.env.BASE_URL + 'template.png') : illustrated && load(campus),
+    !original && style.logo !== 'none' && load(style.logo || crest),
+    document.fonts.load('16px "' + urdu + '"', 'اردو'),
+    document.fonts.load('450 16px ' + sans),
+    document.fonts.load('700 16px ' + sans),
+  ])
+  const rows = doc.rows.filter((row) => row.name.trim() || hasWork(row))
+  const withCW = original || style.showClasswork
+  const [, color] = themes[theme]
+  const cols = original ? LAYOUT.cols : withCW ? [40, 247, 536, 860] : [40, 253, 860]
+  const width = original ? 865 : 900
+  const ctx = document.createElement('canvas').getContext('2d')
+  const layout = original ? null : schoolLayout(ctx, style, badge)
+  const top = original ? 212 : layout.top
+  const chunks = [[]]
+  let used = 0
+  for (const row of rows) {
+    const name = row.name.trim() || 'Notes'
+    const values = withCW ? [name, row.cw, row.text] : [name, row.text]
+    const cells = values.map((v, i) => {
+      const padding = original ? 6 : 19
+      const left = cols[i] + padding + (i === 0 && illustrated ? 35 : 0)
+      const right = cols[i + 1] - padding
+      const size = original && !i ? 13 : fontSize + (original ? 0 : 3)
+      return { ...cell(ctx, v, right - left, size, style, !i), left, right }
+    })
+    // Split extremely long cells before laying out pages. No truncation or fixed row limit.
+    do {
+      const part = cells.map((c) => ({ ...c, lines: c.lines.splice(0, Math.floor(435 / c.lineHeight)) }))
+      const height = Math.max(
+        original ? 34 : 57,
+        ...part.map((c) => c.lines.length * c.lineHeight + (original ? 8 : 14)),
+      )
+      if (used && (used + height > (original ? 575 : 690) || chunks.at(-1).length === 11)) {
+        chunks.push([])
+        used = 0
+      }
+      chunks.at(-1).push({ name, cells: part, height })
+      used += height
+    } while (cells.some((c) => c.lines.length))
+  }
+  return chunks.map((items, page) => {
+    while (items.length < (original ? 11 : 6)) items.push({ height: original ? 34 : 57 })
+    const bottom = top + items.reduce((n, item) => n + item.height, 0)
+    const pageNumberSpace = chunks.length > 1 ? 22 : 0
+    const height =
+      bottom + (original ? 13 : (style.signatures ? 95 : 42) + layout.footerHeight + pageNumberSpace)
+    return (canvas) => {
+      canvas.width = width * 2
+      canvas.height = height * 2
+      const g = canvas.getContext('2d')
+      g.scale(2, 2)
+      g.fillStyle = 'white'
+      g.fillRect(0, 0, width, height)
+      if (original) orbitHeader(g, art, doc, height)
+      else schoolHeader(g, doc, art, badge, cols, layout)
+      let y = top
+      items.forEach(({ cells, height: h, name }, i) => {
+        if (!original) {
+          g.fillStyle = i % 2 ? '#f8fafb' : 'white'
+          g.fillRect(40, y, 820, h)
+          if (illustrated && cells?.[0].lines.length) icon(g, name, 59, y + h / 2 - 12)
+        }
+        cells?.forEach((c, j) => {
+          paintCell(g, c, c.left, c.right, y, h, j ? '#253341' : '#182f3a', original && j === 0)
+        })
+        y += h
+        g.fillStyle = original ? '#222' : '#c2d0d1'
+        g.fillRect(cols[0], y, cols.at(-1) - cols[0] + 1, 1)
+      })
+      if (!original) {
+        g.fillStyle = '#c2d0d1'
+        for (const x of cols) g.fillRect(x, top, 1, bottom - top)
+        if (style.signatures) {
+          for (const [label, x] of [
+            ['Teacher’s signature', 40],
+            ['Parent’s signature', 544],
+          ]) {
+            headerText(g, label, x, bottom + 57, '500 16px ' + sans, '#516371', 155)
+            g.fillStyle = '#7c9193'
+            g.fillRect(x + 158, bottom + 62, 158, 1)
+          }
+        }
+        if (layout.footerHeight) {
+          const y = bottom + (style.signatures ? 84 : 24)
+          g.fillStyle = '#c2d0d1'
+          g.fillRect(40, y, 820, 1)
+          paintCell(g, layout.footer, 45, 855, y + 10, layout.footerHeight - 22, color, true)
+        }
+        if (chunks.length > 1)
+          headerText(
+            g,
+            page + 1 + ' / ' + chunks.length,
+            450,
+            height - 20,
+            '14px ' + sans,
+            color,
+            80,
+            'center',
+          )
+      }
     }
-
-    const t = items[i]
-    if (!t) continue
-    ctx.fillStyle = '#000'; ctx.font = `${fontSize}px ${t.rtl ? uf.css : SERIF}`
-    ctx.direction = t.rtl ? 'rtl' : 'ltr'; ctx.textAlign = t.rtl ? 'right' : 'left'; ctx.textBaseline = 'middle'
-    let y = (y0 + y1) / 2 - ((t.lines.length - 1) * t.lh) / 2
-    t.lines.forEach((l) => { ctx.fillText(l, t.rtl ? cols[3] - 7 : cols[2] + 7, y); y += t.lh })
-  }
+  })
 }

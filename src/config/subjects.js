@@ -1,14 +1,14 @@
 // Edit this file to change subjects per class.
 // name = label printed on the diary; aliases = other words you may type in the homework text.
 const s = (name, ...aliases) => ({ name, aliases })
-const ENG = s('English', 'eng')
+const ENG = s('English', 'eng', 'انگریزی')
 const URDU = s('Urdu', 'اردو')
-const MATH = s("Math's", 'math', 'maths', 'mathematics', 'ریاضی')
+const MATH = s('Maths', 'math', "Math's", 'mathematics', 'ریاضی')
 const COMP = s('Computer', 'computer science', 'cs', 'کمپیوٹر')
 const HT = s('Husne Tarbia', 'husn e tarbia', 'tarbia', 'حسن تربیت')
-const SS = s('S. S', 'ss', 'social studies', 'sst', 'معاشرتی علوم')
-const ISL = s('Islamiat', 'islamiyat', 'islamic studies', 'اسلامیات')
-const GK = s('G. K', 'gk', 'general knowledge', 'جنرل نالج')
+const SS = s('Social Studies', 'ss', 's.st', 'sst', 'معاشرتی علوم')
+const ISL = s('Islamiat', 'islamiyat', 'islamiyaat', 'isl', 'islamic studies', 'اسلامیات')
+const GK = s('General Knowledge', 'gk', 'جنرل نالج')
 const NQ = s('Nazira Quran', 'nazra', 'nazra quran', 'quran', 'ناظرہ قرآن', 'ناظرہ')
 const SCI = s('Science', 'general science', 'سائنس')
 const PHY = s('Physics', 'phy', 'فزکس')
@@ -30,6 +30,9 @@ export const CLASS_SUBJECTS = {
   '8th': [ENG, URDU, MATH, SCI, COMP, SS, ISL, GK, NQ],
   '9th': [ENG, URDU, MATH, PHY, CHEM, BIO, COMP, ISL, MQ],
   '10th': [ENG, URDU, MATH, PHY, CHEM, BIO, COMP, ISL, MQ],
+  '11th': [ENG, URDU, MATH, PHY, CHEM, BIO, COMP, ISL],
+  '12th': [ENG, URDU, MATH, PHY, CHEM, BIO, COMP, ISL],
 }
 export const CLASSES = Object.keys(CLASS_SUBJECTS)
+export const SUBJECTS = [...new Set(Object.values(CLASS_SUBJECTS).flat())]
 // Names starting with a digit are shown as 'Class 3rd'; others (PG, Nursery, Prep) are shown as-is.
